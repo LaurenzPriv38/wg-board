@@ -89,6 +89,22 @@ create table if not exists team_members (
 -- (nur relevant bei "Rotierend" - leer = rotiert über alle Mitglieder/Teams).
 alter table tasks add column if not exists team_ids uuid[] default '{}';
 
+-- Protokoll jeder Soll-Anteil-Änderung über die Zeit (mit Datum). Die
+-- Fairness-Rechnung nutzt den kompletten Verlauf (completions) als
+-- Rechengrundlage und bewertet jede Erledigung mit der Quote, die zum
+-- jeweiligen Zeitpunkt (effective_from) tatsächlich galt - ändert sich eine
+-- Quote, fließt das ab genau diesem Zeitpunkt korrekt ein, ohne ältere
+-- Erledigungen rückwirkend zu verfälschen.
+create table if not exists quota_history (
+  id uuid primary key default gen_random_uuid(),
+  team_id uuid references teams(id) on delete cascade not null,
+  member_id uuid references members(id) on delete cascade not null,
+  quota_percent numeric(5,1) not null,
+  effective_from timestamptz not null default now(),
+  created_at timestamptz default now()
+);
+create index if not exists quota_history_team_member_idx on quota_history (team_id, member_id, effective_from);
+
 -- Row Level Security aktivieren
 alter table wgs enable row level security;
 alter table members enable row level security;
@@ -97,6 +113,7 @@ alter table completions enable row level security;
 alter table task_assignments enable row level security;
 alter table teams enable row level security;
 alter table team_members enable row level security;
+alter table quota_history enable row level security;
 
 -- Diese App hat bewusst kein Login ("Vertrauens-App"). Jeder, der
 -- den anon-key + die WG-Code kennt, darf lesen/schreiben. Das ist für eine
@@ -108,6 +125,7 @@ create policy "public_all_completions" on completions for all using (true) with 
 create policy "public_all_task_assignments" on task_assignments for all using (true) with check (true);
 create policy "public_all_teams" on teams for all using (true) with check (true);
 create policy "public_all_team_members" on team_members for all using (true) with check (true);
+create policy "public_all_quota_history" on quota_history for all using (true) with check (true);
 
 -- Realtime aktivieren, damit alle Geräte sofort Änderungen sehen
 alter publication supabase_realtime add table members;
@@ -116,6 +134,7 @@ alter publication supabase_realtime add table completions;
 alter publication supabase_realtime add table task_assignments;
 alter publication supabase_realtime add table teams;
 alter publication supabase_realtime add table team_members;
+alter publication supabase_realtime add table quota_history;
 
 -- ====================================================================
 -- MIGRATION für bereits bestehende Datenbanken (nur EINMAL ausführen,
