@@ -784,7 +784,7 @@ async function planHorizon() {
     if (!task) return;
     const key = scopeKeyForTask(task);
     groups[key] = groups[key] || { pending: [], already: [] };
-    groups[key].already.push({ memberId: a.member_id, points: task.points });
+    groups[key].already.push({ memberId: a.member_id, points: task.points, weekStartStr: a.week_start });
   });
 
   const inserts = [];
@@ -823,29 +823,41 @@ async function planHorizon() {
     // Virtuelle Buchführung NUR für das, was ab jetzt (in diesem Planungslauf,
     // inkl. schon bestehender, noch offener Zuteilungen) dazukommt - startet
     // bei 0 und wächst mit jeder Entscheidung. Zusammen mit historicalDeficit
-    // ergibt sich pro Person die Gesamt-Abweichung (siehe unten).
+    // ergibt sich pro Person die langfristige Gesamt-Abweichung (siehe unten) -
+    // die dient hier nur noch als TIE-BREAKER.
     const virtualEarned = {};
     fullPool.forEach((id) => {
       virtualEarned[id] = 0;
     });
     let virtualTotal = 0;
 
+    // ZUSÄTZLICH: eine eigene, pro Kalenderwoche zurückgesetzte Buchführung.
+    // Das ist jetzt das PRIMÄRE Kriterium bei jeder Entscheidung: "Wer hat
+    // INNERHALB dieser einen Woche bisher am wenigsten von seinem Soll
+    // bekommen?" - das sorgt dafür, dass schon jede einzelne Woche für sich
+    // möglichst konstant/proportional verteilt wird, statt sich nur über
+    // mehrere Wochen hinweg auszugleichen (auch wenn das rechnerisch am Ende
+    // genauso fair wäre, schwankt es dann von Woche zu Woche zu stark).
+    const weekEarned = {}; // weekStartStr -> { memberId: points }
+    const weekTotal = {}; // weekStartStr -> points
+
     // Bereits zugeteilte (gesperrte) Vorkommnisse zuerst "einbuchen" - sie
     // werden nicht neu entschieden, zählen aber für den Rest der Verteilung
     // als bereits vergeben (das war der Kernfehler der wochenweisen Planung:
     // jeder Lauf kannte nur die echten, bereits erledigten Punkte, nicht die
     // noch offenen Zuteilungen anderer Wochen im selben Zeitraum).
-    groups[scopeKey].already.forEach(({ memberId, points }) => {
+    groups[scopeKey].already.forEach(({ memberId, points, weekStartStr }) => {
       virtualEarned[memberId] = (virtualEarned[memberId] || 0) + points;
       virtualTotal += points;
+      if (weekStartStr) {
+        weekEarned[weekStartStr] = weekEarned[weekStartStr] || {};
+        weekEarned[weekStartStr][memberId] = (weekEarned[weekStartStr][memberId] || 0) + points;
+        weekTotal[weekStartStr] = (weekTotal[weekStartStr] || 0) + points;
+      }
     });
 
     // Chronologisch zuerst (Woche für Woche, Tag für Tag), bei Gleichstand
-    // größte Punktwerte zuerst - sorgt dafür, dass jede Woche für sich schon
-    // möglichst fair verteilt wird, während die historische Abweichung dafür
-    // sorgt, dass eine bestehende Schieflage so schnell wie möglich (in den
-    // nächsten 1-2 Wochen, nicht erst am Ende des ganzen Horizonts) wieder
-    // ausgeglichen wird.
+    // größte Punktwerte zuerst.
     const pending = [...groups[scopeKey].pending].sort(
       (a, b) => a.dueDate - b.dueDate || b.task.points - a.task.points
     );
@@ -862,24 +874,37 @@ async function planHorizon() {
       const forbidden = mustRotateAwayFromAt(t.id, o.occurrenceDateStr, decidedMap);
       const pool = taskPool.length > 1 && forbidden ? taskPool.filter((id) => id !== forbidden) : taskPool;
 
+      const wk = o.weekStartStr;
+      weekEarned[wk] = weekEarned[wk] || {};
+      const weekPoolTotalSoFar = weekTotal[wk] || 0;
+
       let best = null;
-      let bestDeficit = -Infinity;
+      let bestWeekDeficit = -Infinity;
+      let bestOverallDeficit = -Infinity;
       let bestLastDone = Infinity;
 
       pool.forEach((id) => {
         const quota = currentQuota[id] !== undefined ? currentQuota[id] : quotaFallback;
+
+        // PRIMÄR: Abweichung INNERHALB dieser einen Woche.
+        const weekIdealShare = (quota / 100) * weekPoolTotalSoFar;
+        const weekDeficit = weekIdealShare - (weekEarned[wk][id] || 0);
+
+        // Tie-Breaker: die langfristige Gesamt-Abweichung (Verlauf + ab jetzt).
         const idealShareFromNow = (quota / 100) * virtualTotal;
-        // Gesamt-Abweichung = das, was aus dem Verlauf schon an Rückstand/
-        // Vorsprung besteht, PLUS das, was seit "jetzt" an Soll dazukommt,
-        // MINUS das, was seit "jetzt" tatsächlich zugeteilt wurde.
-        const deficit = (historicalDeficit[id] || 0) + idealShareFromNow - (virtualEarned[id] || 0);
+        const overallDeficit = (historicalDeficit[id] || 0) + idealShareFromNow - (virtualEarned[id] || 0);
+
         const lastDone = lastCompletedTaskAt(t.id, id);
+
         const better =
-          deficit > bestDeficit + 0.001 ||
-          (Math.abs(deficit - bestDeficit) <= 0.001 && lastDone < bestLastDone);
+          weekDeficit > bestWeekDeficit + 0.001 ||
+          (Math.abs(weekDeficit - bestWeekDeficit) <= 0.001 &&
+            (overallDeficit > bestOverallDeficit + 0.001 ||
+              (Math.abs(overallDeficit - bestOverallDeficit) <= 0.001 && lastDone < bestLastDone)));
         if (better) {
           best = id;
-          bestDeficit = deficit;
+          bestWeekDeficit = weekDeficit;
+          bestOverallDeficit = overallDeficit;
           bestLastDone = lastDone;
         }
       });
@@ -887,6 +912,8 @@ async function planHorizon() {
       if (best) {
         virtualEarned[best] = (virtualEarned[best] || 0) + t.points;
         virtualTotal += t.points;
+        weekEarned[wk][best] = (weekEarned[wk][best] || 0) + t.points;
+        weekTotal[wk] = (weekTotal[wk] || 0) + t.points;
         decidedMap[t.id] = decidedMap[t.id] || {};
         decidedMap[t.id][o.occurrenceDateStr] = best;
         const row = { task_id: t.id, occurrence_date: o.occurrenceDateStr, week_start: o.weekStartStr, member_id: best };
