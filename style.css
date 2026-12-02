@@ -212,6 +212,13 @@ input[type="text"]:focus, textarea:focus { outline: none; border-color: var(--pr
 .chip.active { background: var(--primary); border-color: var(--primary); color: #fff; }
 
 /* ---------- Task list ---------- */
+.week-group-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin: 6px 2px 0;
+  letter-spacing: 0.02em;
+}
 .task-list { display: flex; flex-direction: column; gap: 10px; }
 .task-card {
   background: var(--surface); border-radius: 14px; padding: 13px 15px;
