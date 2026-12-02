@@ -427,10 +427,34 @@ function thisWeekStartStr() {
   return window.WGSchedule.toDateStr(window.WGSchedule.currentMonday());
 }
 
+function dueWeekStartStr(task) {
+  const u = taskUrgency(task);
+  if (window.WGSchedule && u.dueMonday) {
+    return window.WGSchedule.toDateStr(u.dueMonday);
+  }
+  return thisWeekStartStr();
+}
+
 function weekAssigneeId(task) {
   if (!window.WGSchedule) return null;
-  const row = window.WGSchedule.assignmentForTask(state.weeklyAssignments, task.id, thisWeekStartStr());
+  const row = window.WGSchedule.assignmentForTask(
+    state.weeklyAssignments,
+    task.id,
+    dueWeekStartStr(task)
+  );
   return row ? row.member_id : null;
+}
+
+function weekHeading(u) {
+  if (!window.WGSchedule || !u.dueMonday) return "Aufgaben";
+  if (u.overdue) return "Überfällig";
+  const curW = window.WGSchedule.currentWeekIndex();
+  const w = window.WGSchedule.weekIndexFromMonday(u.dueMonday);
+  const d = w - curW;
+  if (d <= 0) return "Diese Woche";
+  if (d === 1) return "Nächste Woche";
+  const from = u.dueMonday.toLocaleDateString("de-DE", { day: "numeric", month: "short" });
+  return "In " + d + " Wochen · ab " + from;
 }
 
 function renderWeekSummary() {
@@ -476,8 +500,7 @@ function urgencyLabel(u) {
     if (d === 0) return "Heute fällig";
     return `Diese Woche · noch ${d} Tag${d === 1 ? "" : "e"}`;
   }
-  if (d === 0) return "Heute fällig";
-  return `Noch ${d} Tag${d === 1 ? "" : "e"}`;
+  return weekHeading(u);
 }
 
 function buildTaskCard(task, opts) {
@@ -491,10 +514,13 @@ function buildTaskCard(task, opts) {
     : "Alle";
   const weekName = weekId ? memberName(weekId) : teamNames;
   const doneThisWeek =
-    window.WGSchedule && window.WGSchedule.doneInWeek(task, window.WGSchedule.currentMonday());
+    window.WGSchedule &&
+    u.dueThisWeek &&
+    window.WGSchedule.doneInWeek(task, window.WGSchedule.currentMonday());
+  const whenLabel = u.dueThisWeek || u.overdue ? "Zuständig" : weekHeading(u);
   const assigneeLine = forHome
-    ? "Diese Woche: " + weekName
-    : "Team: " + teamNames + (weekId ? " · diese Woche: " + memberName(weekId) : "");
+    ? whenLabel + ": " + weekName
+    : "Team: " + teamNames + (weekId ? " · " + weekHeading(u) + ": " + memberName(weekId) : "");
 
   const card = document.createElement("div");
   card.className = "task-card" + (doneThisWeek && u.dueThisWeek ? " done-week" : "");
@@ -518,19 +544,27 @@ function sortByUrgency(tasks) {
 function renderHomeTaskList() {
   const el = document.getElementById("taskList");
   el.innerHTML = "";
-  let tasks = state.tasks.filter((t) => {
-    const u = taskUrgency(t);
-    return u.dueThisWeek || u.overdue;
-  });
+  let tasks = state.tasks;
   if (state.homeFilter !== "all") {
     tasks = tasks.filter((t) => weekAssigneeId(t) === state.homeFilter);
   }
   tasks = sortByUrgency(tasks);
   if (tasks.length === 0) {
-    el.innerHTML = '<p class="empty-state">Keine Aufgaben diese Woche. Füge welche unter „Aktivitäten“ hinzu.</p>';
+    el.innerHTML = '<p class="empty-state">Keine Aufgaben. Füge welche unter „Aktivitäten“ hinzu.</p>';
     return;
   }
-  tasks.forEach((t) => el.appendChild(buildTaskCard(t, { forHome: true })));
+  let lastHeading = null;
+  tasks.forEach((t) => {
+    const heading = weekHeading(taskUrgency(t));
+    if (heading !== lastHeading) {
+      lastHeading = heading;
+      const h = document.createElement("div");
+      h.className = "week-group-title";
+      h.textContent = heading;
+      el.appendChild(h);
+    }
+    el.appendChild(buildTaskCard(t, { forHome: true }));
+  });
 }
 
 function renderTasksView() {
@@ -721,7 +755,7 @@ function openDetailModal(task) {
   const weekId = weekAssigneeId(task);
   const weekLine = weekId ? memberName(weekId) : assignedNames;
   document.getElementById("detailMeta").textContent =
-    `Diese Woche: ${weekLine} · Team: ${assignedNames} · Wert: ${task.points} Punkte · Zyklus: alle ${task.cycle_days} Tage`;
+    `${weekHeading(u)}: ${weekLine} · Team: ${assignedNames} · Wert: ${task.points} Punkte · Zyklus: alle ${task.cycle_days} Tage`;
 
   const doneBySelect = document.getElementById("detailDoneBySelect");
   doneBySelect.innerHTML = "";
