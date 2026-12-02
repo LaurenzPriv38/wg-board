@@ -18,6 +18,7 @@ let state = {
   taskAssignments: [], // { task_id, occurrence_date, week_start, member_id, completed_at } - wer welches konkrete Vorkommnis einer rotierenden Aufgabe macht
   teams: [], // { id, wg_id, name }
   teamMembers: [], // { team_id, member_id, quota_percent, points } - Mitgliedschaft + Soll-Anteil + Team-Punkte
+  quotaHistory: [], // { id, team_id, member_id, quota_percent, effective_from } - Protokoll aller Soll-Anteil-Änderungen über die Zeit
   me: null,
   homeFilter: "all", // "all" oder eine member_id - steuert Home: "Diese Woche" + "Zukünftige Aufgaben"
   taskViewFilter: "all", // "all" oder eine team_id - steuert die Team-Gliederung in Aktivitäten
@@ -139,10 +140,15 @@ async function loadData() {
 
   const teamIds = state.teams.map((t) => t.id);
   if (teamIds.length > 0) {
-    const tmRes = await sb.from("team_members").select("*").in("team_id", teamIds);
+    const [tmRes, qhRes] = await Promise.all([
+      sb.from("team_members").select("*").in("team_id", teamIds),
+      sb.from("quota_history").select("*").in("team_id", teamIds).order("effective_from"),
+    ]);
     state.teamMembers = tmRes.data || [];
+    state.quotaHistory = qhRes.data || [];
   } else {
     state.teamMembers = [];
+    state.quotaHistory = [];
   }
 }
 
@@ -152,6 +158,7 @@ function subscribeRealtime() {
     .on("postgres_changes", { event: "*", schema: "public", table: "tasks", filter: "wg_id=eq." + state.wg.id }, onRemoteChange)
     .on("postgres_changes", { event: "*", schema: "public", table: "teams", filter: "wg_id=eq." + state.wg.id }, onRemoteChange)
     .on("postgres_changes", { event: "*", schema: "public", table: "team_members" }, onRemoteChange)
+    .on("postgres_changes", { event: "*", schema: "public", table: "quota_history" }, onRemoteChange)
     .subscribe();
 }
 
@@ -576,9 +583,12 @@ function poolForScope(scopeKey) {
   return [...new Set(state.teamMembers.filter((tm) => teamIds.includes(tm.team_id)).map((tm) => tm.member_id))];
 }
 
-// Soll-Anteil (Durchschnitt über die beteiligten Teams) und bereits verdiente
-// Team-Punkte (Summe über die beteiligten Teams) einer Person in diesem
-// Kontext. null = die Person ist in keinem der beteiligten Teams Mitglied.
+// Soll-Anteil (Durchschnitt über die beteiligten Teams, AKTUELLER Stand) und
+// bereits verdiente Team-Punkte (Summe über die beteiligten Teams) einer
+// Person in diesem Kontext. null = die Person ist in keinem der beteiligten
+// Teams Mitglied. Die "earned"-Zahl hier ist nur noch eine Hilfsgröße für
+// die Anzeige/den Gleichverteilungs-Fallback - die eigentliche
+// Fairness-Rechnung nutzt stattdessen historicalDeficitsForScope() (Verlauf).
 function quotaAndEarnedForScope(memberId, scopeKey) {
   const teamIds = scopeKey === "__all__" ? state.teams.map((t) => t.id) : scopeKey.split(",");
   const rows = state.teamMembers.filter((tm) => tm.member_id === memberId && teamIds.includes(tm.team_id));
@@ -588,8 +598,87 @@ function quotaAndEarnedForScope(memberId, scopeKey) {
   return { quota, earned };
 }
 
-// Wie viele Wochen im Voraus geplant werden ("ein Monat").
-const PLANNING_HORIZON_WEEKS = 4;
+// Alle Team-IDs, die zu diesem Fairness-Kontext gehören.
+function scopeTeamIds(scopeKey) {
+  return scopeKey === "__all__" ? state.teams.map((t) => t.id) : scopeKey.split(",");
+}
+
+// Alle Erledigungen (aus dem Verlauf), deren Aufgabe zu diesem
+// Fairness-Kontext gehört.
+function completionsForScope(scopeKey) {
+  return state.completions.filter((c) => {
+    const task = state.tasks.find((t) => t.id === c.task_id);
+    return task && scopeKeyForTask(task) === scopeKey;
+  });
+}
+
+// Welcher Soll-Anteil für "memberId" in den beteiligten Teams zum Zeitpunkt
+// atMs GALT (nicht der heutige!) - gemittelt über die beteiligten Teams.
+// Liegt atMs vor der ersten protokollierten Änderung, gilt rückwirkend der
+// jeweils ÄLTESTE bekannte Wert (bessere Annahme, als gar nichts zu zählen).
+// Gibt es für ein Team/Mitglied überhaupt keinen Protokoll-Eintrag (z. B.
+// weil die Änderungshistorie erst nachträglich eingeführt wurde), wird für
+// dieses Team ersatzweise der aktuelle team_members.quota_percent-Wert
+// angenommen (als hätte er schon immer gegolten).
+function quotaAtScopeTime(memberId, teamIds, atMs) {
+  const vals = [];
+  teamIds.forEach((teamId) => {
+    const rows = state.quotaHistory.filter((h) => h.team_id === teamId && h.member_id === memberId);
+    if (rows.length > 0) {
+      const sorted = [...rows].sort((a, b) => new Date(a.effective_from) - new Date(b.effective_from));
+      let chosen = sorted[0];
+      for (const r of sorted) {
+        if (new Date(r.effective_from).getTime() <= atMs) chosen = r;
+        else break;
+      }
+      vals.push(Number(chosen.quota_percent));
+      return;
+    }
+    const tm = state.teamMembers.find((x) => x.team_id === teamId && x.member_id === memberId);
+    if (tm) vals.push(Number(tm.quota_percent));
+  });
+  if (vals.length === 0) return null;
+  return vals.reduce((a, b) => a + b, 0) / vals.length;
+}
+
+// Herzstück der Verlaufs-basierten Fairness: für jede Person im Pool die
+// Abweichung (Soll laut der JEWEILS zum Zeitpunkt der Erledigung gültigen
+// Quote minus tatsächlich erledigte Punkte), aufsummiert über den KOMPLETTEN
+// Verlauf dieses Fairness-Kontexts. Ändert sich eine Quote irgendwann (siehe
+// quota_history), zählen ältere Erledigungen weiterhin mit der damals
+// gültigen Quote - neuere mit der neuen. So wird nach einer Änderung immer
+// so fair wie möglich auf die GESAMTE Zeit der Rechengrundlage hin
+// ausgeglichen, ohne die Vergangenheit zu verfälschen. Ein positiver Wert =
+// diese Person hat weniger erledigt, als ihr nach ihrem Soll zugestanden
+// hätte ("im Rückstand"), ein negativer Wert = sie liegt vorn.
+function historicalDeficitsForScope(scopeKey, pool) {
+  const teamIds = scopeTeamIds(scopeKey);
+  const comps = completionsForScope(scopeKey);
+  const ideal = {};
+  const actual = {};
+  pool.forEach((id) => {
+    ideal[id] = 0;
+    actual[id] = 0;
+  });
+  comps.forEach((c) => {
+    const pts = Number(c.points) || 0;
+    if (actual[c.member_id] !== undefined) actual[c.member_id] += pts;
+    const atMs = new Date(c.completed_at).getTime();
+    const quotaFallback = 100 / pool.length;
+    pool.forEach((id) => {
+      const q = quotaAtScopeTime(id, teamIds, atMs);
+      ideal[id] += ((q !== null ? q : quotaFallback) / 100) * pts;
+    });
+  });
+  const deficits = {};
+  pool.forEach((id) => {
+    deficits[id] = (ideal[id] || 0) - (actual[id] || 0);
+  });
+  return deficits;
+}
+
+// Wie viele Wochen im Voraus geplant werden (~2 Monate).
+const PLANNING_HORIZON_WEEKS = 8;
 
 // Die Montage der Planungs-Horizont-Wochen, beginnend mit der laufenden Woche.
 function horizonWeekStarts() {
@@ -714,19 +803,32 @@ async function planHorizon() {
     const fullPool = poolForScope(scopeKey);
     if (fullPool.length === 0) return;
 
-    // Virtueller, hochgerechneter Punktestand je Mitglied in diesem Kontext -
-    // wird beim Verteilen laufend angepasst. Basis sind die (rücksetzbaren)
-    // Team-Punkte bzw. bei "__all__" der kombinierte Wert über alle Teams
-    // dieser Person. Ist eine Person in keinem relevanten Team, greift ein
-    // einfacher Gleichverteilungs-Fallback (Soll = 1/Poolgröße, Ist = ihr
-    // globaler Punktestand), damit sie trotzdem fair mitrotiert.
+    // AKTUELLE Soll-Quote je Person in diesem Kontext - gilt für alles, was
+    // ab JETZT neu zugeteilt wird (nicht rückwirkend).
     const quotaFallback = 100 / fullPool.length;
-    const virtualEarned = {};
+    const currentQuota = {};
     fullPool.forEach((id) => {
       const qe = quotaAndEarnedForScope(id, scopeKey);
-      virtualEarned[id] = qe ? qe.earned : Number(state.members.find((m) => m.id === id)?.points) || 0;
+      currentQuota[id] = qe ? qe.quota : quotaFallback;
     });
-    let virtualTotal = Object.values(virtualEarned).reduce((a, b) => a + b, 0);
+
+    // Historische Abweichung (Soll laut jeweils damals gültiger Quote minus
+    // tatsächlich Erledigtes) aus dem KOMPLETTEN Verlauf dieses Kontexts.
+    // Das ist die eigentliche Rechengrundlage für Fairness - nicht die
+    // rücksetzbaren Team-Punkte. Ändert sich eine Quote (siehe quota_history),
+    // fließt das automatisch korrekt ein: ältere Erledigungen zählen mit der
+    // damals gültigen Quote, neuere mit der neuen.
+    const historicalDeficit = historicalDeficitsForScope(scopeKey, fullPool);
+
+    // Virtuelle Buchführung NUR für das, was ab jetzt (in diesem Planungslauf,
+    // inkl. schon bestehender, noch offener Zuteilungen) dazukommt - startet
+    // bei 0 und wächst mit jeder Entscheidung. Zusammen mit historicalDeficit
+    // ergibt sich pro Person die Gesamt-Abweichung (siehe unten).
+    const virtualEarned = {};
+    fullPool.forEach((id) => {
+      virtualEarned[id] = 0;
+    });
+    let virtualTotal = 0;
 
     // Bereits zugeteilte (gesperrte) Vorkommnisse zuerst "einbuchen" - sie
     // werden nicht neu entschieden, zählen aber für den Rest der Verteilung
@@ -740,9 +842,10 @@ async function planHorizon() {
 
     // Chronologisch zuerst (Woche für Woche, Tag für Tag), bei Gleichstand
     // größte Punktwerte zuerst - sorgt dafür, dass jede Woche für sich schon
-    // möglichst fair verteilt wird, während die laufend mitgeführten
-    // virtuellen Punktestände am Ende trotzdem über den ganzen Monat
-    // ausgleichen.
+    // möglichst fair verteilt wird, während die historische Abweichung dafür
+    // sorgt, dass eine bestehende Schieflage so schnell wie möglich (in den
+    // nächsten 1-2 Wochen, nicht erst am Ende des ganzen Horizonts) wieder
+    // ausgeglichen wird.
     const pending = [...groups[scopeKey].pending].sort(
       (a, b) => a.dueDate - b.dueDate || b.task.points - a.task.points
     );
@@ -764,10 +867,12 @@ async function planHorizon() {
       let bestLastDone = Infinity;
 
       pool.forEach((id) => {
-        const qe = quotaAndEarnedForScope(id, scopeKey);
-        const quota = qe ? qe.quota : quotaFallback;
-        const idealShare = (quota / 100) * virtualTotal;
-        const deficit = idealShare - (virtualEarned[id] || 0);
+        const quota = currentQuota[id] !== undefined ? currentQuota[id] : quotaFallback;
+        const idealShareFromNow = (quota / 100) * virtualTotal;
+        // Gesamt-Abweichung = das, was aus dem Verlauf schon an Rückstand/
+        // Vorsprung besteht, PLUS das, was seit "jetzt" an Soll dazukommt,
+        // MINUS das, was seit "jetzt" tatsächlich zugeteilt wurde.
+        const deficit = (historicalDeficit[id] || 0) + idealShareFromNow - (virtualEarned[id] || 0);
         const lastDone = lastCompletedTaskAt(t.id, id);
         const better =
           deficit > bestDeficit + 0.001 ||
@@ -1502,6 +1607,23 @@ document.getElementById("btnSaveTeam").onclick = async () => {
   if (upserts.length) {
     const { error } = await sb.from("team_members").upsert(upserts, { onConflict: "team_id,member_id" });
     if (error) return showToast("Fehler: " + error.message);
+  }
+
+  // Jede tatsächliche Soll-Anteil-Änderung (neues Mitglied im Team oder
+  // geänderter Wert) im Verlaufs-Protokoll festhalten, MIT Datum - das ist
+  // die Grundlage dafür, dass die Fairness-Rechnung alte Erledigungen mit der
+  // damals gültigen Quote bewertet und neue mit der neuen (siehe
+  // historicalDeficitsForScope). Unverändertes wird NICHT neu protokolliert.
+  const historyInserts = upserts
+    .filter((u) => {
+      const existing = existingRows.find((tm) => tm.member_id === u.member_id);
+      const prevQuota = existing ? Number(existing.quota_percent) : null;
+      return prevQuota === null || Math.abs(prevQuota - Number(u.quota_percent)) > 0.001;
+    })
+    .map((u) => ({ team_id: u.team_id, member_id: u.member_id, quota_percent: u.quota_percent }));
+  if (historyInserts.length) {
+    const { error } = await sb.from("quota_history").insert(historyInserts);
+    if (error) showToast("⚠️ Soll-Änderung konnte nicht protokolliert werden: " + error.message);
   }
 
   closeTeamModal();
