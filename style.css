@@ -188,6 +188,20 @@ input[type="text"]:focus, textarea:focus { outline: none; border-color: var(--pr
 .quota-sum-box.valid { background: #e8f9ee; color: var(--ok); }
 .quota-sum-box.invalid { background: #fdecef; color: var(--danger); }
 
+/* ---------- Wochenplan-Kasten ---------- */
+.week-summary {
+  background: var(--surface);
+  border-radius: 14px;
+  padding: 12px 14px;
+  box-shadow: var(--shadow);
+  margin-bottom: 14px;
+}
+.week-summary-title { font-weight: 700; font-size: 14px; margin-bottom: 4px; }
+.week-summary-row { font-size: 12px; color: var(--text-muted); line-height: 1.4; }
+.week-summary.empty { display: none; }
+.task-card.done-week { opacity: 0.72; }
+.task-done-badge { font-size: 11px; font-weight: 700; color: var(--ok); margin-left: 6px; }
+
 /* ---------- Filter chips ---------- */
 .filter-row { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 14px; padding-bottom: 2px; }
 .chip {
@@ -196,23 +210,9 @@ input[type="text"]:focus, textarea:focus { outline: none; border-color: var(--pr
   cursor: pointer; white-space: nowrap; transition: all .15s;
 }
 .chip.active { background: var(--primary); border-color: var(--primary); color: #fff; }
-.chip.team-chip { border-color: var(--chip-color, var(--border)); color: var(--chip-color, var(--text-muted)); }
-.chip.team-chip.active { background: var(--chip-color, var(--primary)); border-color: var(--chip-color, var(--primary)); color: #fff; }
-
-/* ---------- Home: Block-Überschriften ---------- */
-.home-block-header {
-  font-size: 13px; font-weight: 700; color: var(--text-muted); text-transform: uppercase;
-  letter-spacing: .03em; margin: 22px 2px 10px;
-}
-.home-block-header:first-child { margin-top: 0; }
 
 /* ---------- Task list ---------- */
 .task-list { display: flex; flex-direction: column; gap: 10px; }
-.week-section-header {
-  font-size: 12px; font-weight: 700; color: var(--text-muted); text-transform: uppercase;
-  letter-spacing: .03em; margin: 10px 2px 2px; padding-top: 6px;
-}
-.week-section-header:first-child { margin-top: 0; padding-top: 0; }
 .task-card {
   background: var(--surface); border-radius: 14px; padding: 13px 15px;
   box-shadow: var(--shadow); cursor: pointer; transition: order .4s, transform .08s;
@@ -222,7 +222,6 @@ input[type="text"]:focus, textarea:focus { outline: none; border-color: var(--pr
 .task-title { font-weight: 700; font-size: 15px; }
 .task-points { font-size: 12px; font-weight: 700; color: var(--primary); background: #efeafc; padding: 3px 9px; border-radius: 10px; }
 .task-assignees { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; }
-.task-team-label { font-size: 11px; font-weight: 700; margin: -4px 0 8px; }
 .urgency-track { height: 8px; border-radius: 5px; background: var(--border); overflow: hidden; }
 .urgency-fill { height: 100%; border-radius: 5px; transition: width .5s; }
 .urgency-label { font-size: 11px; margin-top: 5px; font-weight: 600; }
@@ -238,38 +237,6 @@ input[type="text"]:focus, textarea:focus { outline: none; border-color: var(--pr
 .history-task { font-weight: 700; font-size: 14px; }
 .history-points { font-size: 12px; font-weight: 700; color: var(--ok); background: #e8f9ee; padding: 2px 8px; border-radius: 8px; }
 .history-meta { font-size: 12px; color: var(--text-muted); }
-
-/* ---------- Team-Balkendiagramm (Home) ---------- */
-.team-boards { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
-.team-board-card {
-  background: var(--surface); border-radius: 14px; padding: 12px 14px; box-shadow: var(--shadow);
-}
-.team-board-title { font-weight: 700; font-size: 13px; color: var(--text-muted); margin-bottom: 8px; }
-.team-board-row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
-.team-board-name { font-weight: 600; font-size: 13px; }
-.team-board-pts { font-size: 12px; color: var(--text-muted); }
-.team-board-pts small { color: var(--text-muted); }
-.bar-track.small { height: 7px; margin-bottom: 10px; }
-.bar-track.small .bar-fill { transition: width .5s; }
-
-/* ---------- Teams (Einstellungen) ---------- */
-.teams-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; }
-.team-card { background: var(--bg); border: 1.5px solid var(--border); border-radius: 12px; padding: 12px 14px; }
-.team-card-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
-.team-card-name { font-weight: 700; font-size: 14px; }
-.team-card-badge { font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 8px; }
-.team-card-badge.valid { background: #e8f9ee; color: var(--ok); }
-.team-card-badge.invalid { background: #fdecef; color: var(--danger); }
-.team-card-members { font-size: 12px; color: var(--text-muted); }
-.team-quota-rows { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
-.team-quota-row { display: flex; align-items: center; gap: 8px; }
-.team-quota-name { font-weight: 600; font-size: 14px; flex: 1; }
-.quota-number-input {
-  width: 64px; padding: 8px 10px; border-radius: 10px; border: 1.5px solid var(--border);
-  font-size: 14px; text-align: right; background: #fbfbfd; color: var(--text);
-}
-.quota-number-input:focus { outline: none; border-color: var(--primary); }
-.quota-percent-sign { font-size: 13px; color: var(--text-muted); width: 14px; }
 
 /* ---------- Settings ---------- */
 .settings-section { background: var(--surface); border-radius: 14px; padding: 16px; box-shadow: var(--shadow); margin-bottom: 16px; }
@@ -350,15 +317,6 @@ input[type="text"]:focus, textarea:focus { outline: none; border-color: var(--pr
 .modal-actions .btn-primary { flex: 1; }
 @keyframes slideUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-
-.mode-toggle { display: flex; gap: 8px; margin: 4px 0 2px; }
-.mode-btn {
-  flex: 1; background: var(--bg); border: 1.5px solid var(--border); color: var(--text-muted);
-  border-radius: 10px; padding: 9px 10px; font-size: 13px; font-weight: 600; cursor: pointer;
-  transition: all .15s;
-}
-.mode-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
-.mode-btn:active { transform: scale(0.97); }
 
 .assignee-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .assignee-chip {
