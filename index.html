@@ -63,21 +63,15 @@
 
   <!-- HOME VIEW -->
   <main id="view-home" class="view active">
-    <div class="home-block-header">🏆 Team-Wertung</div>
-    <section class="team-boards" id="teamBoards"></section>
+    <section class="leaderboard" id="leaderboard"></section>
 
-    <div class="home-block-header">📅 Aufgaben dieser Woche</div>
+    <section class="week-summary" id="weekSummary"></section>
+
     <div class="filter-row" id="filterRow">
       <button class="chip active" data-filter="all">Alle</button>
     </div>
-    <section class="task-list" id="taskListCurrent"></section>
 
-    <div class="home-block-header">📊 Gesamtwertung</div>
-    <section class="leaderboard" id="leaderboard"></section>
-
-    <div class="home-block-header">🔮 Zukünftige Aufgaben</div>
-    <button id="btnReshuffle" class="btn-secondary small" style="margin-bottom:14px;">🔀 Neu mischen (ab nächster Woche)</button>
-    <section class="task-list" id="taskListFuture"></section>
+    <section class="task-list" id="taskList"></section>
   </main>
 
   <!-- TASKS / AKTIVITÄTEN VIEW -->
@@ -85,9 +79,6 @@
     <div class="view-header">
       <h2>Aktivitäten</h2>
       <button id="btnAddTask" class="fab-inline">＋ Neue Aufgabe</button>
-    </div>
-    <div class="filter-row" id="taskFilterRow">
-      <button class="chip active" data-filter="all">Alle</button>
     </div>
     <section class="task-list" id="allTaskList"></section>
   </main>
@@ -108,22 +99,15 @@
     </div>
 
     <section class="settings-section">
-      <h3>Mitglieder</h3>
+      <h3>WG-Mitglieder</h3>
+      <div id="quotaSumBox" class="quota-sum-box">Summe: 100%</div>
       <div id="memberSettingsList" class="member-settings-list"></div>
       <div class="add-member-row">
         <input id="settingsNewMemberName" type="text" placeholder="Neues Mitglied…" maxlength="24">
         <button id="btnSettingsAddMember" class="btn-primary small">Hinzufügen</button>
       </div>
-      <p class="hint">Der Soll-Anteil wird pro Team festgelegt (siehe „Teams" unten) – eine Person kann in mehreren Teams mit unterschiedlichem Anteil sein.</p>
-    </section>
-
-    <section class="settings-section">
-      <div class="view-header" style="margin-bottom:12px;">
-        <h3 style="margin:0;">Teams</h3>
-        <button id="btnAddTeam" class="fab-inline">＋ Team erstellen</button>
-      </div>
-      <div id="teamsList" class="teams-list"></div>
-      <p class="hint">Max. 5 Teams. Innerhalb eines Teams muss die Summe der Soll-Anteile zwischen 98% und 100% liegen.</p>
+      <button id="btnEvenSplit" class="btn-secondary small" style="margin-top:10px;">Gleichmäßig verteilen</button>
+      <p class="hint">Der Soll-Anteil gibt an, wie viel vom WG-Haushalt eine Person übernehmen soll. Die App verteilt die Wochenpunkte danach. Die Summe aller Anteile muss zwischen 98% und 100% liegen, sonst wird eine Änderung nicht gespeichert.</p>
     </section>
 
     <section class="settings-section">
@@ -133,15 +117,14 @@
     </section>
 
     <section class="settings-section">
-      <h3>Zurücksetzen</h3>
-      <button id="btnResetAll" class="btn-danger">Alles zurücksetzen (Punkte, Verlauf & Planung)</button>
-      <p class="hint">Setzt alle Punktestände (WG & Teams) auf 0, löscht den kompletten Verlauf und die aktuelle/vorgeplante Wochenzuteilung – danach kann sofort wieder neu geplant werden, da auch alle Aufgaben wieder als fällig gelten. Das kann nicht rückgängig gemacht werden.</p>
+      <h3>Punkte zurücksetzen</h3>
+      <button id="btnResetPoints" class="btn-danger">Alle Punktestände auf 0 setzen</button>
     </section>
 
     <section class="settings-section">
       <h3>WG verlassen</h3>
       <button id="btnLeaveWg" class="btn-secondary">WG verlassen</button>
-      <p class="hint">Du kommst zurück zum Start und kannst jederzeit mit dem Beitrittscode wieder einsteigen. Mitglieder entfernen geht oben bei „Mitglieder" über das ✕.</p>
+      <p class="hint">Du kommst zurück zum Start und kannst jederzeit mit dem Beitrittscode wieder einsteigen. Mitglieder entfernen geht oben bei „WG-Mitglieder" über das ✕.</p>
     </section>
   </main>
 
@@ -171,52 +154,14 @@
     <label class="field-label">Punktewert: <span id="pointsLabel" class="label-value">20</span></label>
     <input id="pointsSlider" type="range" min="5" max="100" step="5" value="20" class="slider slider-points">
 
-    <label class="field-label">Zuständigkeit</label>
-    <div class="mode-toggle">
-      <button type="button" class="mode-btn active" data-mode="fixed">Feste Zuweisung</button>
-      <button type="button" class="mode-btn" data-mode="rotating">Rotierend</button>
-    </div>
-
-    <div id="fixedAssigneeSection">
-      <label class="field-label">Zuständig</label>
-      <div id="assigneeChips" class="assignee-chips"></div>
-      <p class="hint">Niemand ausgewählt = Aufgabe gilt für alle.</p>
-    </div>
-    <div id="rotatingSection" class="hidden">
-      <p class="hint" id="rotatingHint">Wird automatisch einen Monat im Voraus (ca. 4 Wochen) verteilt – mit dem Ziel, dass in diesem Zeitraum alle möglichst nah an ihrem Soll-Anteil liegen. Dieselbe Person macht eine Aufgabe höchstens 2 Wochen in Folge.</p>
-      <label class="field-label">Team(s) für die Rotation</label>
-      <div id="taskTeamChips" class="assignee-chips"></div>
-      <p class="hint">Keine Auswahl = rotiert über alle Mitglieder (teamübergreifend).</p>
-    </div>
+    <label class="field-label">Zuständig</label>
+    <div id="assigneeChips" class="assignee-chips"></div>
+    <p class="hint">Niemand ausgewählt = Aufgabe gilt für alle. Die App wechselt die Wochen-Zuständigkeit fair im Team.</p>
 
     <div class="modal-actions">
       <button id="btnDeleteTask" class="btn-danger small hidden">Löschen</button>
       <button id="btnCancelTask" class="btn-text">Abbrechen</button>
       <button id="btnSaveTask" class="btn-primary">Speichern</button>
-    </div>
-  </div>
-</div>
-
-<!-- ============ TEAM EDITOR MODAL ============ -->
-<div id="teamModal" class="modal-overlay">
-  <div class="modal-sheet">
-    <div class="modal-handle"></div>
-    <h2 id="teamModalTitle">Neues Team</h2>
-
-    <label class="field-label">Teamname</label>
-    <input id="teamName" type="text" placeholder="z. B. Putzen" maxlength="30">
-
-    <label class="field-label">Mitglieder im Team</label>
-    <div id="teamMemberChips" class="assignee-chips"></div>
-
-    <div id="teamQuotaRows" class="team-quota-rows"></div>
-    <div id="teamQuotaSumBox" class="quota-sum-box">Noch keine Mitglieder im Team</div>
-    <button id="btnTeamEvenSplit" class="btn-secondary small" style="margin-top:4px;">Gleichmäßig verteilen</button>
-
-    <div class="modal-actions">
-      <button id="btnDeleteTeam" class="btn-danger small hidden">Löschen</button>
-      <button id="btnCancelTeam" class="btn-text">Abbrechen</button>
-      <button id="btnSaveTeam" class="btn-primary">Speichern</button>
     </div>
   </div>
 </div>
@@ -252,6 +197,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="config.js"></script>
+<script src="schedule.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
